@@ -5,6 +5,3 @@ data/fish_learned.lua
 data/fish_learned_export.lua
 data/fish_catches*.csv
 data/Fish_debug.txt
-
-# Bring your own sounds (see sounds/README.md)
-sounds/*.wav

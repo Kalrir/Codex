@@ -229,7 +229,7 @@ local function make_sound(relwav)
 end
 
 -- Two independent cues: the existing weather-change sound, and the new
--- day-change sound (the uploaded "Dawn of the First Day" clip).
+-- day-change sound.
 local _weather_snd = make_sound('weather.wav')
 local _day_snd     = make_sound('daychange.wav')
 

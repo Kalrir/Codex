@@ -45,7 +45,7 @@ If you get the code with the green **Code** button instead, rename the extracted
 - **Server rules:** check that your server allows an addon before you use it, and turn off any module it doesn't allow.
 - **AutoLockStyle** also sends `/sl blink`, a command from the separate Stylist addon, to refresh your appearance.
 - **NM sync** is optional and off by default. It needs your own server address and API key, and uses `curl.exe`, which Windows 10 and 11 include. On Linux, put a copy in the `windows` folder of your Wine or Proton prefix.
-- **Sounds** aren't included. See [sounds/README.md](sounds/README.md) to add your own.
+- **Alert sounds** are off by default. Turn them on in `/codex` → World Time, or [use your own](sounds/README.md).
 - Game data is for HorizonXI's level 75 era. Timers, schedules and skillchain data may be wrong on other servers.
 
 ## Credits

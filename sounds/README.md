@@ -1,12 +1,12 @@
 # Sounds
 
-Codex ships without sound files. The alert sounds are off by default and simply stay silent if a file is missing.
-
-To use them, put your own WAV files here and turn the sound on in `/codex` → World Time:
-
 | File | Plays when |
 |---|---|
-| `weather.wav` | The zone's weather changes, and for the Lightsday warning |
-| `daychange.wav` | The Vana'diel day changes |
+| `weather.wav` (wind chimes) | The zone's weather changes, and for the Lightsday warning |
+| `daychange.wav` (tower bell) | The Vana'diel day changes |
 
-8-bit or 16-bit PCM and 32-bit float WAV files follow the volume slider.
+The alert sounds are off by default. Turn them on in `/codex` → World Time.
+
+Both were made for Codex from scratch, without samples, and are covered by the same license as the addon.
+
+To use your own, replace a file and keep its name. 8-bit or 16-bit PCM and 32-bit float WAV files follow the volume slider.
