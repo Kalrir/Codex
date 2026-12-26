@@ -618,8 +618,6 @@ function S.draw_settings(pw)
     local ui = helpers.ui
     ui.section_begin('fish_stats', 'Session Stats', pw)
     if ui.rows_begin('##fish_rows_stats') then
-        ui.row('Session Stats', 'Counts casts, bites, catches, bait and gil while you fish, and shows them in the Session and Catches tabs of the Fishing window. Counting goes on while this is off, and the window goes back to a single page.')
-        ui.check('##fish_stats_on', buf('on', cfg.fish_stats_on), 'fish_stats_on')
         ui.row('Compare Zones By', 'What the zone verdict and the Zones tab rank by. Gil needs prices.')
         imgui.SetNextItemWidth(ui.SLIDER_W)
         local cur = METRICS[1]
@@ -634,6 +632,8 @@ function S.draw_settings(pw)
             end
             imgui.EndCombo()
         end
+        ui.row('Session Stats', 'Counts casts, bites, catches, bait and gil while you fish, and shows them in the Session and Catches tabs of the Fishing window. Counting goes on while this is off, and the window goes back to a single page.')
+        ui.check('##fish_stats_on', buf('on', cfg.fish_stats_on), 'fish_stats_on')
         imgui.EndTable()
     end
     local off = not cfg.fish_stats_on
