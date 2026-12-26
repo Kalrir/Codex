@@ -35,6 +35,7 @@
 --]]
 
 local imgui = require 'imgui'
+local Stats = require 'FishingStats'   -- session statistics (casts, catches, gil, zones)
 
 -- Constant colors/sizes passed to ImGui calls, built once instead of
 -- as fresh tables every frame (read-only; ImGui copies the values).
@@ -56,6 +57,7 @@ local _K = {
 }
 
 local M = {}
+M.stats = Stats   -- Codex.lua draws its settings tabs and merges its defaults
 
 ------------------------------------------------------------
 -- POOL RESTOCK TABLE  (from xitools/fishe.lua)
@@ -954,6 +956,12 @@ local function item_name_from_resources(id)
         if it and it.Name then name = it.Name[1] end
     end)
     return name
+end
+
+-- Display name of a caught item or bait, or nil.
+function M.item_name(id)
+    local info = M.fish_info(id)
+    return (info and info.name) or item_name_from_resources(id)
 end
 
 local learn_record   -- defined below (shared by catch packets and monster spawns)
@@ -2067,6 +2075,113 @@ local function fish_draw_text(text, cr, cg, cb, ca)
     imgui.Dummy(fish_dt_d)
 end
 
+-- Info tab: skill, inventory, restock, tickets.
+local function draw_info_tab(scale)
+    local draw_fish_text = fish_draw_text
+
+    local labels = {}
+    if cfg.show_fish_skill     then labels[#labels+1] = 'Skill Level:' end
+    if cfg.show_fish_restock   then labels[#labels+1] = 'Restock At:'  end
+    if cfg.show_fish_inventory then labels[#labels+1] = 'Inventory:'   end
+    if cfg.show_fish_clipper   then labels[#labels+1] = 'Tickets:'     end
+    local max_label_w = 0
+    for _, lbl in ipairs(labels) do
+        local w, _ = imgui.CalcTextSize(lbl)
+        if w > max_label_w then max_label_w = w end
+    end
+    local label_col = math.floor(max_label_w * cfg.fish_font_scale * scale + 18 * scale)
+
+    imgui.BeginGroup()
+
+    if cfg.show_fish_skill then
+        local skill_str = string.format('%.1f', vt.fish_skill[1])
+        draw_fish_text('Skill Level:', 0.65, 0.78, 0.92, 1.0)
+        imgui.SameLine(label_col, 0)
+        draw_fish_text(skill_str, 1.0, 1.0, 1.0, 1.0)
+    end
+
+    if cfg.show_fish_inventory then
+        local inv_ok, inv_cur, inv_max = pcall(fish_inv_counts)
+        local inv_str = (inv_ok and inv_cur ~= nil)
+            and fish_inv_text(inv_cur, inv_max)
+            or '?/?'
+        local inv_r, inv_g, inv_b = 0.75, 0.95, 0.70
+        if inv_ok and inv_max and inv_max > 0 then
+            local pct = inv_cur / inv_max
+            if pct >= 0.9 then
+                inv_r, inv_g, inv_b = 1.00, 0.35, 0.35
+            elseif pct >= 0.75 then
+                inv_r, inv_g, inv_b = 1.00, 0.78, 0.35
+            end
+        end
+        draw_fish_text('Inventory:', 0.65, 0.78, 0.92, 1.0)
+        imgui.SameLine(label_col, 0)
+        draw_fish_text(inv_str, inv_r, inv_g, inv_b, 1.0)
+    end
+
+    if cfg.show_fish_restock then
+        local restock_hour = POOL_RESETS[vt.hh] or 0
+        local restock_str  = string.format('%02d:00', restock_hour)
+        local cur_vt_sec   = (vt.hh * 3600) + (vt.mm * 60) + (vt.ss or 0)
+        local rest_vt_sec  = restock_hour * 3600
+        local diff_vt_sec  = (rest_vt_sec - cur_vt_sec) % 86400
+        local diff_earth   = diff_vt_sec / 25.0
+        local rr, rg, rb
+        if     diff_earth < 120 then rr,rg,rb = 1.0, 0.35, 0.35
+        elseif diff_earth < 300 then rr,rg,rb = 1.0, 0.80, 0.25
+        elseif diff_earth < 600 then rr,rg,rb = 0.65, 0.90, 0.35
+        else                         rr,rg,rb = 0.35, 1.0,  0.55
+        end
+        draw_fish_text('Restock At:', 0.65, 0.78, 0.92, 1.0)
+        imgui.SameLine(label_col, 0)
+        draw_fish_text(restock_str, 1.0, 1.0, 1.0, 1.0)
+        imgui.SameLine(0, math.floor(6 * scale))
+        draw_fish_text('(' .. fmt_et(diff_earth) .. ')', rr, rg, rb, 1.0)
+    end
+
+    if cfg.show_fish_clipper then
+        local n = clipper_clamp(cfg.fish_clipper_tickets or 0)
+        local cr, cg, cb
+        if     n == 0 then cr,cg,cb = 0.55, 0.58, 0.65   -- dim grey
+        elseif n <= 2 then cr,cg,cb = 1.00, 0.35, 0.35   -- red
+        elseif n <= 5 then cr,cg,cb = 1.00, 0.80, 0.25   -- yellow
+        else               cr,cg,cb = 0.45, 0.95, 0.45   -- green
+        end
+        draw_fish_text('Tickets:', 0.65, 0.78, 0.92, 1.0)
+        imgui.SameLine(label_col, 0)
+        draw_fish_text(string.format('%d / %d', n, CLIPPER_MAX), cr, cg, cb, 1.0)
+    end
+
+    imgui.EndGroup()
+end
+
+-- Session and Catches tabs: rows from FishingStats.lua. Rows without a label
+-- start at the left edge; clicking a zone row folds or unfolds it.
+local function draw_stat_rows(rows, n, scale)
+    local max_label_w = 0
+    for i = 1, n do
+        if rows[i].label then
+            local w = imgui.CalcTextSize(rows[i].label)
+            if w > max_label_w then max_label_w = w end
+        end
+    end
+    local label_col = math.floor(max_label_w * cfg.fish_font_scale * scale + 18 * scale)
+
+    imgui.BeginGroup()
+    for i = 1, n do
+        local r = rows[i]
+        if r.label then
+            local c = r.lcol
+            if c then fish_draw_text(r.label, c[1], c[2], c[3], 1.0)
+            else fish_draw_text(r.label, 0.65, 0.78, 0.92, 1.0) end
+            if r.zone and imgui.IsItemClicked() then Stats.toggle_zone(r.zone) end
+            imgui.SameLine(label_col, 0)
+        end
+        fish_draw_text(r.text, r.col[1], r.col[2], r.col[3], 1.0)
+    end
+    imgui.EndGroup()
+end
+
 function M.render()
     if not cfg then return end
 
@@ -2074,6 +2189,7 @@ function M.render()
     -- a packet handler).
     learn_flush(false)
     learn_mob_expire()
+    Stats.tick()
 
     -- The bar is independent of the info window's show state.
     render_bar()
@@ -2146,82 +2262,27 @@ function M.render()
         local fs_ratio  = fs / base_font
 
         fish_dt.dl, fish_dt.font, fish_dt.fs, fish_dt.ratio = dl, font, fs, fs_ratio
-        local draw_fish_text = fish_draw_text
-
-        local labels = {}
-        if cfg.show_fish_skill     then labels[#labels+1] = 'Skill Level:' end
-        if cfg.show_fish_restock   then labels[#labels+1] = 'Restock At:'  end
-        if cfg.show_fish_inventory then labels[#labels+1] = 'Inventory:'   end
-        if cfg.show_fish_clipper   then labels[#labels+1] = 'Tickets:'     end
-        local max_label_w = 0
-        for _, lbl in ipairs(labels) do
-            local w, _ = imgui.CalcTextSize(lbl)
-            if w > max_label_w then max_label_w = w end
-        end
-        local label_col = math.floor(max_label_w * cfg.fish_font_scale * scale + 18 * scale)
-
-        imgui.BeginGroup()
-
-        if cfg.show_fish_skill then
-            local skill_str = string.format('%.1f', vt.fish_skill[1])
-            draw_fish_text('Skill Level:', 0.65, 0.78, 0.92, 1.0)
-            imgui.SameLine(label_col, 0)
-            draw_fish_text(skill_str, 1.0, 1.0, 1.0, 1.0)
-        end
-
-        if cfg.show_fish_inventory then
-            local inv_ok, inv_cur, inv_max = pcall(fish_inv_counts)
-            local inv_str = (inv_ok and inv_cur ~= nil)
-                and fish_inv_text(inv_cur, inv_max)
-                or '?/?'
-            local inv_r, inv_g, inv_b = 0.75, 0.95, 0.70
-            if inv_ok and inv_max and inv_max > 0 then
-                local pct = inv_cur / inv_max
-                if pct >= 0.9 then
-                    inv_r, inv_g, inv_b = 1.00, 0.35, 0.35
-                elseif pct >= 0.75 then
-                    inv_r, inv_g, inv_b = 1.00, 0.78, 0.35
-                end
+        -- Tabs only while session stats are on; otherwise the plain info window.
+        local ui = helpers.ui
+        if not cfg.fish_stats_on then
+            draw_info_tab(scale)
+        elseif ui.tab_bar_begin('##fish_win_tabs') then
+            if ui.tab_item('##fish_win_tabs', 'Info') then
+                draw_info_tab(scale)
+                imgui.EndTabItem()
             end
-            draw_fish_text('Inventory:', 0.65, 0.78, 0.92, 1.0)
-            imgui.SameLine(label_col, 0)
-            draw_fish_text(inv_str, inv_r, inv_g, inv_b, 1.0)
-        end
-
-        if cfg.show_fish_restock then
-            local restock_hour = POOL_RESETS[vt.hh] or 0
-            local restock_str  = string.format('%02d:00', restock_hour)
-            local cur_vt_sec   = (vt.hh * 3600) + (vt.mm * 60) + (vt.ss or 0)
-            local rest_vt_sec  = restock_hour * 3600
-            local diff_vt_sec  = (rest_vt_sec - cur_vt_sec) % 86400
-            local diff_earth   = diff_vt_sec / 25.0
-            local rr, rg, rb
-            if     diff_earth < 120 then rr,rg,rb = 1.0, 0.35, 0.35
-            elseif diff_earth < 300 then rr,rg,rb = 1.0, 0.80, 0.25
-            elseif diff_earth < 600 then rr,rg,rb = 0.65, 0.90, 0.35
-            else                         rr,rg,rb = 0.35, 1.0,  0.55
+            if ui.tab_item('##fish_win_tabs', 'Session') then
+                local rows, n = Stats.rows()
+                draw_stat_rows(rows, n, scale)
+                imgui.EndTabItem()
             end
-            draw_fish_text('Restock At:', 0.65, 0.78, 0.92, 1.0)
-            imgui.SameLine(label_col, 0)
-            draw_fish_text(restock_str, 1.0, 1.0, 1.0, 1.0)
-            imgui.SameLine(0, math.floor(6 * scale))
-            draw_fish_text('(' .. fmt_et(diff_earth) .. ')', rr, rg, rb, 1.0)
-        end
-
-        if cfg.show_fish_clipper then
-            local n = clipper_clamp(cfg.fish_clipper_tickets or 0)
-            local cr, cg, cb
-            if     n == 0 then cr,cg,cb = 0.55, 0.58, 0.65   -- dim grey
-            elseif n <= 2 then cr,cg,cb = 1.00, 0.35, 0.35   -- red
-            elseif n <= 5 then cr,cg,cb = 1.00, 0.80, 0.25   -- yellow
-            else               cr,cg,cb = 0.45, 0.95, 0.45   -- green
+            if ui.tab_item('##fish_win_tabs', 'Catches') then
+                local rows, n = Stats.catch_rows()
+                draw_stat_rows(rows, n, scale)
+                imgui.EndTabItem()
             end
-            draw_fish_text('Tickets:', 0.65, 0.78, 0.92, 1.0)
-            imgui.SameLine(label_col, 0)
-            draw_fish_text(string.format('%d / %d', n, CLIPPER_MAX), cr, cg, cb, 1.0)
+            ui.tab_bar_end()
         end
-
-        imgui.EndGroup()
 
         local px, py = imgui.GetWindowPos()
         if not cfg.fish_lock_ui then
@@ -2252,6 +2313,8 @@ function M.text_in(e)
         msg = msg:lower()
     end
 
+    Stats.on_chat(msg)
+
     if msg:find('caught a monster!', 1, true) then
         local me = learn_party_names()
         if me ~= '' and msg:find(me .. ' caught a monster!', 1, true) then learn_on_monster_caught() end
@@ -2262,6 +2325,7 @@ function M.text_in(e)
     if inc_dec then
         local increment = tonumber(inc_dec)
         if increment then
+            Stats.on_skill(increment)
             vt.fish_skill[1] = math.floor((vt.fish_skill[1] + increment) * 10 + 0.5) / 10
             cfg.fish_skill   = vt.fish_skill[1]
             save_soon()
@@ -2273,6 +2337,7 @@ function M.text_in(e)
     if inc_whole then
         local increment = tonumber(inc_whole)
         if increment then
+            Stats.on_skill(increment)
             vt.fish_skill[1] = math.floor((vt.fish_skill[1] + increment) * 10 + 0.5) / 10
             cfg.fish_skill   = vt.fish_skill[1]
             save_soon()
@@ -2424,6 +2489,7 @@ function M.packet_in(e)
                 special = intuition or 0,
             })
             stamp_activity()
+            Stats.on_hook()
             learn_snapshot()          -- catch learning: remember this hook's stats
             -- Optional: print the exact starting stamina so it can be
             -- located with a memory scanner (Cheat Engine) for live read.
@@ -2474,11 +2540,17 @@ function M.packet_in(e)
         -- matches resolve to what they really were, and (2) learn this zone's
         -- hook message base.
         local data = e.data_modified or e.data
-        local ok, caught_id = pcall(function()
+        local ok, caught_id, count, who, me = pcall(function()
             local struct = require('struct')
-            return struct.unpack('<I', data, 0x10 + 1)  -- Num1[0]
+            return struct.unpack('<I', data, 0x10 + 1),  -- Num1[0]: caught id
+                   struct.unpack('<I', data, 0x14 + 1),  -- Num1[1]: how many
+                   struct.unpack('<I', data, 0x04 + 1),  -- UniqueNo: who caught it
+                   AshitaCore:GetMemoryManager():GetParty():GetMemberServerId(0)
         end)
+        -- Everyone in range gets this packet: skip other players' catches.
+        if ok and me and me ~= 0 and who ~= me then return end
         if ok and caught_id then
+            Stats.on_catch(caught_id, count)
             -- Only trust a catch packet that arrives shortly after a fight
             -- ended, so it belongs to that hook (0x027 carries many other
             -- messages too).
@@ -2513,6 +2585,7 @@ function M.packet_in(e)
 
     if message == 38 and (param or 0) == 48 then
         local increment = value / 10.0
+        Stats.on_skill(increment)
         vt.fish_skill[1] = math.floor((vt.fish_skill[1] + increment) * 10 + 0.5) / 10
         cfg.fish_skill   = vt.fish_skill[1]
         save_soon()
@@ -2545,6 +2618,7 @@ function M.packet_out(e)
     -- A new cast (RequestCheckHook) begins a fresh hook: reset the captured
     -- "what hooked" message so the next 0x036 is this fight's hook message.
     if mode == 2 then
+        Stats.on_cast()
         hook.hook_mesnum = nil
         hook.hook_seen   = false
     end
@@ -2553,6 +2627,7 @@ function M.packet_out(e)
     if mode == 3 then
         -- RequestEndMiniGame: para = remaining stamina -> outcome.
         bar_end(para or 0)
+        Stats.on_end(outcome_from_stamina(math.max(0, para or 0)))
         -- Stamp the fight end so a following 0x027 can teach the zone base
         -- and (when it was a catch) be recorded by catch learning.
         hook.fight_ended_at = os.clock()
@@ -2560,6 +2635,7 @@ function M.packet_out(e)
     elseif mode == 4 then
         -- RequestRelease: player let the catch go.
         learn_on_fight_end('released')
+        Stats.on_end('released')
         if bar.active then
             bar.result    = 'released'
             bar.result_at = os.clock()
@@ -2585,6 +2661,7 @@ function M.init(host)
     move_anchor = nil   -- hide-after-moving: wait for a cast after load / zoning
     M.live_invalidate()
     load_data()
+    Stats.init(host, { item_name = M.item_name, fish_db = load_fish_db })
 end
 
 return M

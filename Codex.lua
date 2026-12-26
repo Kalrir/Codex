@@ -12,7 +12,7 @@
 *   /codex perf          - per-module timing report in chat every 5s (again to stop)
 *   /world               - toggle World Time window
 *   /limbus              - toggle Limbus window
-*   /fsh [hookdebug|learndebug] - toggle Fishing window / hook or catch-learning diagnostics
+*   /fsh [reset|hookdebug|learndebug] - toggle Fishing window / reset its session stats / hook or catch-learning diagnostics
 *   /schedules | /sch    - toggle Schedules window
 *   /sky                 - toggle Sky Tracker window
 *   /dynasea   | /ds     - toggle DynaSea window
@@ -274,6 +274,8 @@ if SkyTracker and type(SkyTracker.default_window) == 'table' then
         if default_config[k] == nil then default_config[k] = v end
     end
 end
+-- Fishing session stats keep their defaults next to their rows.
+for k, v in pairs(Fishing.stats.defaults) do default_config[k] = v end
 -- Merge AutoLockStyle per-window defaults the same way.
 if AutoLockStyle and type(AutoLockStyle.default_window) == 'table' then
     for k, v in pairs(AutoLockStyle.default_window) do
@@ -1125,7 +1127,7 @@ end
 -- windows (Renkei) can use the same panel layout and tab colors.
 helpers.ui = {
     UI = UI, TAB = UI_TAB, PAD_X = UI_PAD_X, SHADOW = UI_SHADOW, SLIDER_W = UI_SLIDER_W,
-    text = ui_text, tip = ui_tip, side = ui_side, note = ui_note, button = ui_button,
+    text = ui_text, tip = ui_tip, side = ui_side, note = ui_note, button = ui_button, check = ui_check, slider = ui_slider,
     section_begin = ui_section_begin, section_end = ui_section_end, panel_width = ui_panel_width,
     rows_begin = ui_rows_begin, row = ui_row, block_begin = ui_block_begin, block_end = ui_block_end,
     tab_bar_begin = ui_tab_bar_begin, tab_bar_end = ui_tab_bar_end, tab_item = ui_tab_item,
@@ -2123,6 +2125,8 @@ local function render_config()
         --  TAB 4 : FISHING
         -- =========================================================
         elseif vt.cfg_tab == 4 then
+          if ui_tab_bar_begin('##fish_cfg_tabs') then
+          if ui_tab_item('##fish_cfg_tabs', 'Settings') then
             local pw = pane_begin('##fish_cfg_scroll');
 
             ui_section_begin('fish_window', 'Window', pw);
@@ -2187,6 +2191,8 @@ local function render_config()
                 imgui.EndTable();
             end
             ui_section_end();
+
+            report_pcall('Fishing', Fishing.stats.draw_settings, pw);
 
             ui_section_begin('fish_look', 'Look', pw);
             if ui_rows_begin('##fish_rows_look') then
@@ -2363,8 +2369,9 @@ local function render_config()
 
             ui_section_begin('fish_defaults', 'Defaults', pw);
             if ui_rows_begin('##fish_rows_defaults') then
-                ui_row('All Settings', 'Puts every Fishing option back to its default, including the fishing bar and memory offsets. Your skill level and learned catches are kept.');
+                ui_row('All Settings', 'Puts every Fishing option back to its default, including the fishing bar and memory offsets. Your skill level, learned catches, prices and zone records are kept.');
                 if ui_button('Reset##fish_reset_all') then
+                    Fishing.stats.reset_settings(default_config);
                     cfg.show_fish_skill     = default_config.show_fish_skill;
                     cfg.show_fish_restock   = default_config.show_fish_restock;
                     cfg.show_fish_inventory = default_config.show_fish_inventory;
@@ -2431,6 +2438,32 @@ local function render_config()
             ui_section_end();
 
             pane_end();
+          imgui.EndTabItem();
+          end -- Settings
+
+          if ui_tab_item('##fish_cfg_tabs', 'Session') then
+            local pw = pane_begin('##fish_sess_scroll');
+            report_pcall('Fishing', Fishing.stats.draw_session, pw);
+            pane_end();
+          imgui.EndTabItem();
+          end
+
+          if ui_tab_item('##fish_cfg_tabs', 'Prices') then
+            local pw = pane_begin('##fish_price_scroll');
+            report_pcall('Fishing', Fishing.stats.draw_prices, pw);
+            pane_end();
+          imgui.EndTabItem();
+          end
+
+          if ui_tab_item('##fish_cfg_tabs', 'Zones') then
+            local pw = pane_begin('##fish_zone_scroll');
+            report_pcall('Fishing', Fishing.stats.draw_zones, pw);
+            pane_end();
+          imgui.EndTabItem();
+          end
+
+          ui_tab_bar_end();
+          end -- ui_tab_bar_begin('##fish_cfg_tabs')
 
         ------------------------------------------------------------
         -- TAB 5: Schedules Settings
@@ -3090,7 +3123,7 @@ ashita.events.register('command', 'command_cb', function(e)
     -- /codex perf        -- toggle per-module timing reports in chat
     -- /world             -- toggle World Time window
     -- /limbus            -- toggle Limbus window
-    -- /fsh [hookdebug]   -- toggle Fishing window / hook diagnostics
+    -- /fsh [reset|hookdebug|learndebug] -- toggle Fishing window / reset session / diagnostics
     -- /schedules | /sch  -- toggle Schedules window
     -- ============================================================
     -- /sky, /dynasea, /renkei and /als are handled by their
@@ -3160,6 +3193,11 @@ ashita.events.register('command', 'command_cb', function(e)
             local on = false;
             pcall(function() on = Fishing.hook_debug(); end);
             print('[Codex] Fishing hook-debug ' .. (on and 'ON - Unknown hooks are logged to data\\Fish_debug.txt.' or 'OFF.'));
+            return;
+        end
+        if sub == 'reset' then
+            Fishing.stats.reset_session();
+            print('[Codex] Fishing session reset.');
             return;
         end
         if sub == 'learndebug' then
