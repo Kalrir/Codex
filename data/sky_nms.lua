@@ -1,5 +1,5 @@
 --[[
-* Named Monsters database for Codex's NotoriousMonsters module.
+* Sky NM database for Codex's SkyTracker module.
 *
 * Source: HorizonXI wiki. HorizonXI-specific
 * timers are used where the wiki notes a difference from retail.

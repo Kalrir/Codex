@@ -58,7 +58,7 @@ end
 -- waveOut device's volume and bleeds into other game audio. Scaling only
 -- our buffer leaves every other sound in the game untouched.
 --
--- The sound file is <addon>\sounds\weather.wav. Supported for scaling:
+-- Sound files are <addon>\sounds\*.wav. Supported for scaling:
 -- 8/16-bit PCM and 32-bit float, any channel count (the file's own header
 -- is preserved; only the sample bytes are attenuated). If the file can't
 -- be read/parsed, we fall back to playing it at full volume by filename
@@ -103,7 +103,7 @@ local function _u32(s, i)
          + s:byte(i + 2) * 65536 + s:byte(i + 3) * 16777216
 end
 
--- make_sound('weather.wav') -> { play = function(vol) ... end }
+-- make_sound('tower_bell.wav') -> { play = function(vol) ... end, ready = function() ... end }
 -- relwav is a filename under <addon>\sounds\.
 local function make_sound(relwav)
     local s = {
@@ -225,24 +225,66 @@ local function make_sound(relwav)
         end)
     end
 
-    return { play = play }
+    return { play = play, ready = function() return s.ok end }
 end
 
--- Two independent cues: the existing weather-change sound, and the new
--- day-change sound.
-local _weather_snd = make_sound('weather.wav')
-local _day_snd     = make_sound('daychange.wav')
+-- One player per file name, kept for the whole session: PlaySound reads from
+-- the player's buffer while the sound plays, so it must not be collected.
+local _players = {}
+local function play_sound_file(name, vol)
+    if type(name) ~= 'string' or name == '' then return end
+    local p = _players[name]
+    if not p then
+        p = make_sound(name)
+        _players[name] = p
+    end
+    p.play(vol)
+end
+M.play_sound_file = play_sound_file
 
--- Play the weather-change sound at cfg.weather_sound_volume (0..100).
+-- The .wav files in <addon>\sounds, for the Sound File dropdowns:
+-- { files = { 'tower_bell.wav', ... }, labels = { 'Tower Bell##tower_bell.wav', ... },
+--   name = { [file] = 'Tower Bell' } }. Read from disk on first use and again
+-- each time a dropdown opens (refresh = true), so new files show up at once.
+local _sound_list = nil
+function M.sound_list(refresh)
+    if _sound_list and not refresh then return _sound_list end
+    local list = { files = {}, labels = {}, name = {} }
+    local ok, found = pcall(function()
+        return ashita.fs.get_directory(addon.path .. 'sounds\\', '.*')
+    end)
+    if ok and type(found) == 'table' then
+        for _, f in pairs(found) do
+            if type(f) == 'string' and f:lower():match('%.wav$') then
+                list.files[#list.files + 1] = f
+            end
+        end
+    end
+    table.sort(list.files, function(a, b) return a:lower() < b:lower() end)
+    for i, f in ipairs(list.files) do
+        local n = f:sub(1, -5):gsub('_', ' '):gsub('(%a)(%w*)', function(c, rest) return c:upper() .. rest end)
+        list.name[f]   = n
+        list.labels[i] = n .. '##' .. f
+    end
+    -- A file that was missing or unreadable before may be fine now.
+    if refresh then
+        for name, p in pairs(_players) do
+            if not p.ready() then _players[name] = nil end
+        end
+    end
+    _sound_list = list
+    return list
+end
+
+-- Weather, day-change and Lightsday sounds: the file picked in the config
+-- window (cfg.*_sound_file) at that alert's own volume (0..100).
 local function play_weather_sound()
     if not cfg then return end
-    _weather_snd.play(cfg.weather_sound_volume)
+    play_sound_file(cfg.weather_sound_file, cfg.weather_sound_volume)
 end
-
--- Play the day-change sound at cfg.day_sound_volume (0..100).
 local function play_day_sound()
     if not cfg then return end
-    _day_snd.play(cfg.day_sound_volume)
+    play_sound_file(cfg.day_sound_file, cfg.day_sound_volume)
 end
 
 ------------------------------------------------------------
@@ -942,7 +984,7 @@ function M.render_weather_popup()
 
     -- Two independent notifications share one change detector:
     --   banner_on -> the center-screen "weather changed" popup
-    --   sound_on  -> the audible weather.wav cue
+    --   sound_on  -> the audible cue (cfg.weather_sound_file)
     local banner_on = (cfg.show_weather_change ~= false)
     local sound_on  = (cfg.weather_sound_enabled ~= false)
 
@@ -1088,8 +1130,7 @@ end
 -- own element color (matching the World Time day row), and it renders a
 -- little higher on screen so a simultaneous day+weather change (which is
 -- common at the day boundary) shows two stacked banners instead of one on
--- top of the other. Its sound is the uploaded "Dawn of the First Day" clip
--- at <addon>\sounds\daychange.wav.
+-- top of the other. Its sound is cfg.day_sound_file.
 ------------------------------------------------------------
 
 -- Same look/feel constants as the weather popup; kept separate so either
@@ -1129,7 +1170,7 @@ function M.render_day_popup()
 
     -- Two independent notifications share one change detector:
     --   banner_on -> the center-screen "day changed" popup
-    --   sound_on  -> the audible daychange.wav cue
+    --   sound_on  -> the audible cue (cfg.day_sound_file)
     local banner_on = (cfg.show_day_change ~= false)
     local sound_on  = (cfg.day_sound_enabled ~= false)
 
@@ -1267,7 +1308,7 @@ end
 -- outside the window again, so zoning mid-minute never repeats it. If the
 -- minute starts while zoning, it fires after the zone settles (still inside
 -- the minute) and the banner shows the seconds actually left.
--- Sound: the weather-change clip (weather.wav) at light_warn_volume.
+-- Sound: cfg.light_warn_file at light_warn_volume.
 ------------------------------------------------------------
 local LW_DAY_INDEX       = 6      -- Lightsday in M.DAYS
 local LW_WINDOW_SECS     = 60     -- real seconds before the day ends
@@ -1285,10 +1326,9 @@ local _lw_text       = ''
 local _lw_force      = false   -- test banner (shows even with the banner off)
 local _lw_zone_grace = 0
 
--- Same clip as the weather alert, at the Light warning's own volume.
 local function play_light_warn_sound()
     if not cfg then return end
-    _weather_snd.play(cfg.light_warn_volume)
+    play_sound_file(cfg.light_warn_file, cfg.light_warn_volume)
 end
 
 -- Whole real seconds left in Lightsday while inside the last minute,

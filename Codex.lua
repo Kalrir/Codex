@@ -2,7 +2,7 @@
 * Codex - Combined toolkit for FFXI on Ashita v4 (HorizonXI).
 * Host addon: owns cfg/vt, the unified config window, and all Ashita
 * event registrations; forwards events to these modules:
-*   WorldTime, Limbus, NotoriousMonsters, Fishing, Schedules,
+*   WorldTime, Limbus, SkyTracker, Fishing, Schedules,
 *   DynaSea, Renkei, AutoLockStyle
 *
 * Place folder at: <Ashita>/addons/codex/
@@ -14,7 +14,7 @@
 *   /limbus              - toggle Limbus window
 *   /fsh [hookdebug|learndebug] - toggle Fishing window / hook or catch-learning diagnostics
 *   /schedules | /sch    - toggle Schedules window
-*   /nm                  - toggle Notorious Monsters window
+*   /sky                 - toggle Sky Tracker window
 *   /dynasea   | /ds     - toggle DynaSea window
 *   /renkei    | /ren    - toggle Renkei window (show|hide|preview|debug)
 *   /als                 - AutoLockStyle (on|off|blink|status|log|debug)
@@ -81,7 +81,7 @@ local d3d      = require 'd3d8';
 ------------------------------------------------------------
 local WorldTime     = require 'WorldTime';
 local Limbus        = require 'Limbus';
-local NotoriousMonsters = require 'NotoriousMonsters';
+local SkyTracker    = require 'SkyTracker';
 local Fishing       = require 'Fishing';
 local Schedules     = require 'Schedules';
 local DynaSea       = require 'DynaSea';
@@ -105,12 +105,15 @@ local default_config = T{
     show_weather_change = false,  -- popup a center-screen banner when zone weather changes
     weather_sound_enabled = false, -- play a sound when zone weather changes
     weather_sound_volume = 50, -- volume (0-100) of the sound played on a weather change; 0 mutes
+    weather_sound_file  = 'wind_chimes.wav', -- file in sounds\ played on a weather change
     show_day_change     = false,  -- popup a center-screen banner when the Vana'diel day changes
     day_sound_enabled   = false,  -- play a sound when the Vana'diel day changes
     day_sound_volume    = 50,    -- volume (0-100) of the sound played on a day change; 0 mutes
+    day_sound_file      = 'tower_bell.wav', -- file in sounds\ played on a day change
     light_warn_banner   = false,  -- banner when Lightsday has one real minute left
     light_warn_sound    = false,  -- sound when Lightsday has one real minute left
     light_warn_volume   = 50,    -- volume (0-100) of the Light day warning sound; 0 mutes
+    light_warn_file     = 'wind_chimes.wav', -- file in sounds\ played for the Light day warning
     show_strip      = true,  -- show day icon strip
     show_position   = true,  -- show map grid position, e.g. (F-5), right of the day/time row
     show_world_time = true,  -- show the World Time window (persists X-button choice)
@@ -252,20 +255,22 @@ local default_config = T{
     -- uninstalling. Each flag is set via a "Disable Module" checkbox
     -- on the same line as that module's "Show Window" checkbox in the
     -- config tab.
-    worldtime_disabled = false,
-    limbus_disabled    = false,
-    nm_disabled        = false,
-    fishing_disabled   = false,
-    schedules_disabled = false,
-    dynasea_disabled   = false,
-    renkei_disabled    = false,
-    autolockstyle_disabled = false,
+    -- All modules start off on a fresh install. settings.load only fills in
+    -- missing keys, so saved settings keep their own values.
+    worldtime_disabled = true,
+    limbus_disabled    = true,
+    nm_disabled        = true,
+    fishing_disabled   = true,
+    schedules_disabled = true,
+    dynasea_disabled   = true,
+    renkei_disabled    = true,
+    autolockstyle_disabled = true,
 };
--- Merge NotoriousMonsters per-window defaults so the user can edit them
+-- Merge SkyTracker per-window defaults so the user can edit them
 -- via the unified config menu. Guarded in case the require failed --
 -- a missing default_window shouldn't take the whole addon down.
-if NotoriousMonsters and type(NotoriousMonsters.default_window) == 'table' then
-    for k, v in pairs(NotoriousMonsters.default_window) do
+if SkyTracker and type(SkyTracker.default_window) == 'table' then
+    for k, v in pairs(SkyTracker.default_window) do
         if default_config[k] == nil then default_config[k] = v end
     end
 end
@@ -358,7 +363,7 @@ local vt = {
     cfg_limbus_bg_color   = { 0.06, 0.07, 0.10, 0.90 },
     cfg_limbus_lock_ui        = { false },
     cfg_limbus_hide_on_menu   = { false },
-    -- Notorious Monsters
+    -- Sky Tracker
     nm_open             = { true },
     nm_first_draw       = true,
     cfg_nm_font_scale   = { 1.0 },
@@ -935,6 +940,7 @@ local function ui_row(label, help, col)
     imgui.AlignTextToFramePadding()
     ui_text(col or UI.label, label)
     ui_tip(help)
+    UI.row_help = help   -- so the row's control can show the same help
     imgui.TableSetColumnIndex(1)
 end
 
@@ -1176,12 +1182,16 @@ function CFGW.on_show_renkei(v)
     vt.cfg_renkei_open[1] = v;
 end
 
+-- Title bar text; the ### part is the fixed window id, so a new version keeps
+-- the saved position and size.
+CFGW.title = string.format('%s - V%s - By %s###Codex_config', addon.name, addon.version, addon.author);
+
 local CFG_LIVE_WARN = { 0.95, 0.80, 0.30, 1.0 }
 local CFG_LIVE_OK   = { 0.50, 0.95, 0.55, 1.0 }
 local CFG_LIVE_IDLE = { 0.60, 0.64, 0.72, 1.0 }
 
 -- Sidebar tabs: names, label lines (split once), button ids, colors.
-local CFG_TAB_NAMES = { 'World Time', 'Limbus', 'Notorious\nMonsters', 'Fishing', 'Schedules', 'DynaSea', 'Renkei', 'Auto\nLockStyle' };
+local CFG_TAB_NAMES = { 'World Time', 'Limbus', 'Sky\nTracker', 'Fishing', 'Schedules', 'DynaSea', 'Renkei', 'Auto\nLockStyle' };
 local CFG_TAB_LINES, CFG_TAB_IDS = {}, {};
 for i, nm in ipairs(CFG_TAB_NAMES) do
     local lines = {};
@@ -1284,28 +1294,28 @@ function CFGW.disable_row(flag, help, on_change)
     if cfg[flag] then ui_side('everything below is paused', UI.warn); end
 end
 
--- "Show the window" row with the slash command beside it.
-function CFGW.show_row(id, value, on_set, cmd, help)
+-- "Show the window" row; its slash command goes in the help text.
+function CFGW.show_row(id, value, on_set, help)
     ui_row('Show the Window', help);
     local v = CFGW.buf(id, value and true or false);
     if imgui.Checkbox(id, v) then
         on_set(v[1]);
         settings.save();
     end
-    if cmd then ui_side(cmd); end
+    ui_tip(help);
 end
 
 -- Checkbox that opens/closes a module's own window (used where the
 -- window's contents also live in a config tab). Reads the live cfg value
 -- each frame, so closing the window with its X unticks it.
-function CFGW.window_button_row(id, is_open, on_set, cmd, help)
+function CFGW.window_button_row(id, is_open, on_set, help)
     ui_row('Individual Window', help);
     local v = CFGW.buf(id, is_open and true or false);
     if imgui.Checkbox(id, v) then
         on_set(v[1]);
         settings.save();
     end
-    if cmd then ui_side(cmd); end
+    ui_tip(help);
 end
 
 function CFGW.lock_row(id, var, key)
@@ -1318,19 +1328,59 @@ function CFGW.hide_menu_row(id, var, key)
     ui_check(id, var, key);
 end
 
--- Background color row plus an optional "Copy to all" row.
--- `targets` lists which other windows the copy reaches.
+-- Sound File dropdown for an alert: every .wav in <addon>\sounds. Picking one
+-- saves it (cfg[key]) and plays it once at the alert's volume. The folder is
+-- read again each time a dropdown opens.
+function CFGW.sound_file_row(id, key, vol_var, enabled)
+    ui_row('Sound File', 'Which sound plays. Picking one plays it once. To add your own, put a .wav file in the addon\'s sounds folder and open this list again.');
+    if not enabled then imgui.BeginDisabled(); end
+    local list = WorldTime.sound_list();
+    local cur  = cfg[key];
+    imgui.SetNextItemWidth(UI_SLIDER_W);
+    if imgui.BeginCombo('##' .. id .. '_file', list.name[cur] or tostring(cur or '')) then
+        if CFGW.sound_open ~= key then
+            CFGW.sound_open = key;
+            list = WorldTime.sound_list(true);
+        end
+        for i, f in ipairs(list.files) do
+            local is_sel = (f == cur);
+            if imgui.Selectable(list.labels[i], is_sel) then
+                cfg[key] = f;
+                settings.save();
+                WorldTime.play_sound_file(f, vol_var[1]);
+            end
+            if is_sel then imgui.SetItemDefaultFocus(); end
+        end
+        imgui.EndCombo();
+    elseif CFGW.sound_open == key then
+        CFGW.sound_open = nil;
+    end
+    if not enabled then imgui.EndDisabled(); end
+    if not list.name[cur] then ui_side('file not found', UI.warn); end
+end
+
+-- Background color row plus a "Copy To All" row that reaches every other
+-- module window. AutoLockStyle's status window has no color row of its own.
 local CFGW_BG_TARGETS = {
     wt      = { name = 'World Time', prefix = 'bg_color_',         var = 'cfg_bg_color' },
     fish    = { name = 'Fishing',    prefix = 'fish_bg_color_',    var = 'cfg_fish_bg_color' },
     limbus  = { name = 'Limbus',     prefix = 'limbus_bg_color_',  var = 'cfg_limbus_bg_color' },
     sched   = { name = 'Schedules',  prefix = 'sched_bg_color_',   var = 'cfg_sched_bg_color' },
-    nm      = { name = 'NM',         prefix = 'nm_bg_color_',      var = 'cfg_nm_bg_color' },
+    nm      = { name = 'Sky Tracker', prefix = 'nm_bg_color_',      var = 'cfg_nm_bg_color' },
     dynasea = { name = 'DynaSea',    prefix = 'dynasea_bg_color_', var = 'cfg_dynasea_bg_color' },
     renkei  = { name = 'Renkei',     prefix = 'renkei_bg_color_',  var = 'cfg_renkei_bg_color' },
+    als     = { name = 'AutoLockStyle', prefix = 'als_bg_color_' },
 };
+local CFGW_BG_ORDER = { 'wt', 'limbus', 'nm', 'fish', 'sched', 'dynasea', 'renkei', 'als' };
+for key, src in pairs(CFGW_BG_TARGETS) do
+    local names = {};
+    for _, t in ipairs(CFGW_BG_ORDER) do
+        if t ~= key then names[#names + 1] = CFGW_BG_TARGETS[t].name; end
+    end
+    src.copy_tip = 'Gives every other Codex window this same background: ' .. table.concat(names, ', ') .. '.';
+end
 local CFGW_RGBA = { 'r', 'g', 'b', 'a' };
-function CFGW.bg_rows(key, targets, fallback)
+function CFGW.bg_rows(key, fallback)
     local src = CFGW_BG_TARGETS[key];
     local var = vt[src.var];
     local p   = src.prefix;
@@ -1353,25 +1403,21 @@ function CFGW.bg_rows(key, targets, fallback)
         imgui.EndPopup();
     end
 
-    if targets and #targets > 0 then
-        local names = {};
-        for _, t in ipairs(targets) do names[#names + 1] = CFGW_BG_TARGETS[t].name; end
-        local list = table.concat(names, ', ');
-        ui_row('', nil);
-        if ui_button('Copy To All##bgcopy_' .. key) then
-            for _, t in ipairs(targets) do
+    ui_row('', nil);
+    if ui_button('Copy To All##bgcopy_' .. key) then
+        for _, t in ipairs(CFGW_BG_ORDER) do
+            if t ~= key then
                 local tt = CFGW_BG_TARGETS[t];
-                local tv = vt[tt.var];
+                local tv = tt.var and vt[tt.var];
                 for i, c in ipairs(CFGW_RGBA) do
                     cfg[tt.prefix .. c] = cfg[p .. c];
                     if tv then tv[i] = cfg[p .. c]; end
                 end
             end
-            settings.save();
         end
-        ui_tip('Gives the ' .. list .. ' windows this same background.');
-        ui_side('to ' .. list);
+        settings.save();
     end
+    ui_tip(src.copy_tip);
 end
 
 local function render_config()
@@ -1412,7 +1458,7 @@ local function render_config()
     imgui.PushStyleVar(ImGuiStyleVar_ItemSpacing,    _K[18]);
     imgui.PushStyleVar(ImGuiStyleVar_FrameRounding,  4.0);
 
-    if imgui.Begin("Codex Config", vt.config_open, 0) then
+    if imgui.Begin(CFGW.title, vt.config_open, 0) then
 
         local win_w, win_h = imgui.GetWindowSize();
         local title_h      = imgui.GetFrameHeight() + 2;
@@ -1539,7 +1585,7 @@ local function render_config()
                     cfg.show_world_time = vt.is_open[1];
                     settings.save();
                 end
-                ui_side('/world');
+                ui_tip(UI.row_help);
 
                 ui_row('Lock Its Position', 'Stops the window being dragged by accident.');
                 ui_check('##wt_lock', vt.cfg_lock_ui, 'lock_ui');
@@ -1644,45 +1690,7 @@ local function render_config()
                 if not cfg.show_strip then imgui.EndDisabled(); end
                 if not cfg.show_strip then ui_side('day strip is off'); end
 
-                ui_row('Background', 'Window background color; A is opacity. Click the swatch for a picker, or right-click it to reset. Saved when you finish editing.');
-                local bg_w = math.min(imgui.GetContentRegionAvail(), UI_SLIDER_W + 60);
-                imgui.SetNextItemWidth(bg_w);
-                if imgui.ColorEdit4('##wt_bg_color', vt.cfg_bg_color, ImGuiColorEditFlags_AlphaBar) then
-                    cfg.bg_color_r = vt.cfg_bg_color[1];
-                    cfg.bg_color_g = vt.cfg_bg_color[2];
-                    cfg.bg_color_b = vt.cfg_bg_color[3];
-                    cfg.bg_color_a = vt.cfg_bg_color[4];
-                    if not imgui.IsItemDeactivatedAfterEdit then settings.save(); end
-                end
-                if imgui.IsItemDeactivatedAfterEdit and imgui.IsItemDeactivatedAfterEdit() then settings.save(); end
-                if imgui.BeginPopupContextItem('##wt_bg_color_ctx') then
-                    if imgui.MenuItem('Reset To Default') then
-                        cfg.bg_color_r = default_config.bg_color_r;
-                        cfg.bg_color_g = default_config.bg_color_g;
-                        cfg.bg_color_b = default_config.bg_color_b;
-                        cfg.bg_color_a = default_config.bg_color_a;
-                        vt.cfg_bg_color[1] = cfg.bg_color_r;
-                        vt.cfg_bg_color[2] = cfg.bg_color_g;
-                        vt.cfg_bg_color[3] = cfg.bg_color_b;
-                        vt.cfg_bg_color[4] = cfg.bg_color_a;
-                        settings.save();
-                    end
-                    imgui.EndPopup();
-                end
-
-                ui_row('', nil);
-                if ui_button('Copy To All##wt_bg_copy') then
-                    local r, g, b, a = cfg.bg_color_r, cfg.bg_color_g, cfg.bg_color_b, cfg.bg_color_a;
-                    cfg.fish_bg_color_r=r; cfg.fish_bg_color_g=g; cfg.fish_bg_color_b=b; cfg.fish_bg_color_a=a;
-                    cfg.limbus_bg_color_r=r; cfg.limbus_bg_color_g=g; cfg.limbus_bg_color_b=b; cfg.limbus_bg_color_a=a;
-                    cfg.sched_bg_color_r=r; cfg.sched_bg_color_g=g; cfg.sched_bg_color_b=b; cfg.sched_bg_color_a=a;
-                    vt.cfg_fish_bg_color[1]=r; vt.cfg_fish_bg_color[2]=g; vt.cfg_fish_bg_color[3]=b; vt.cfg_fish_bg_color[4]=a;
-                    vt.cfg_limbus_bg_color[1]=r; vt.cfg_limbus_bg_color[2]=g; vt.cfg_limbus_bg_color[3]=b; vt.cfg_limbus_bg_color[4]=a;
-                    vt.cfg_sched_bg_color[1]=r; vt.cfg_sched_bg_color[2]=g; vt.cfg_sched_bg_color[3]=b; vt.cfg_sched_bg_color[4]=a;
-                    settings.save();
-                end
-                ui_tip('Gives the Fishing, Limbus and Schedules windows this same background.');
-                ui_side('to Fishing, Limbus, Schedules');
+                bg_rows('wt');
                 imgui.EndTable();
             end
             ui_section_end();
@@ -1691,7 +1699,7 @@ local function render_config()
             --  Weather alert / Day change alert (same shape)
             -- ---------------------------------------------------------
             local function alert_section(id, title, what, banner_var, set_banner, sound_var, set_sound,
-                                         vol_var, set_vol, sound_file, test_fn)
+                                         vol_var, set_vol, file_key, test_fn)
                 ui_section_begin(id, title, pw);
                 if ui_rows_begin('##' .. id .. '_rows') then
                     ui_row('Banner', 'A center-screen banner when ' .. what .. ', fading after a few seconds.');
@@ -1701,7 +1709,9 @@ local function render_config()
                     ui_check('##' .. id .. '_sound', sound_var, set_sound);
 
                     local sound_on = sound_var[1];
-                    ui_row('Volume', 'How loud the sound is; 0 mutes. Only this sound changes, never the game volume. Sound file: codex\\sounds\\' .. sound_file .. '. Saved when you let go of the slider.');
+                    CFGW.sound_file_row(id, file_key, vol_var, sound_on);
+
+                    ui_row('Volume', 'How loud the sound is; 0 mutes. Only this sound changes, never the game volume. Saved when you let go of the slider.');
                     if not sound_on then imgui.BeginDisabled(); end
                     ui_slider('int', '##' .. id .. '_vol', vol_var, 0, 100, '%d%%', nil, set_vol);
                     imgui.SameLine(0, 6);
@@ -1720,19 +1730,19 @@ local function render_config()
                 vt.cfg_show_weather_change,   'show_weather_change',
                 vt.cfg_weather_sound_enabled, 'weather_sound_enabled',
                 vt.cfg_weather_sound_volume,  'weather_sound_volume',
-                'weather.wav', WorldTime.test_popup);
+                'weather_sound_file', WorldTime.test_popup);
 
             alert_section('wt_dalert', 'Day Change Alert', "the Vana'diel day changes",
                 vt.cfg_show_day_change,   'show_day_change',
                 vt.cfg_day_sound_enabled, 'day_sound_enabled',
                 vt.cfg_day_sound_volume,  'day_sound_volume',
-                'daychange.wav', WorldTime.test_day_popup);
+                'day_sound_file', WorldTime.test_day_popup);
 
             alert_section('wt_lalert', 'Lightsday Warning', 'Lightsday has one real minute left',
                 vt.cfg_light_warn_banner, 'light_warn_banner',
                 vt.cfg_light_warn_sound,  'light_warn_sound',
                 vt.cfg_light_warn_volume, 'light_warn_volume',
-                'weather.wav', WorldTime.test_light_warning);
+                'light_warn_file', WorldTime.test_light_warning);
 
             -- ---------------------------------------------------------
             --  Defaults
@@ -1754,12 +1764,15 @@ local function render_config()
                     cfg.show_weather_change = default_config.show_weather_change;
                     cfg.weather_sound_enabled = default_config.weather_sound_enabled;
                     cfg.weather_sound_volume = default_config.weather_sound_volume;
+                    cfg.weather_sound_file = default_config.weather_sound_file;
                     cfg.show_day_change = default_config.show_day_change;
                     cfg.day_sound_enabled = default_config.day_sound_enabled;
                     cfg.day_sound_volume = default_config.day_sound_volume;
+                    cfg.day_sound_file = default_config.day_sound_file;
                     cfg.light_warn_banner = default_config.light_warn_banner;
                     cfg.light_warn_sound  = default_config.light_warn_sound;
                     cfg.light_warn_volume = default_config.light_warn_volume;
+                    cfg.light_warn_file = default_config.light_warn_file;
                     cfg.show_strip      = default_config.show_strip;
                     cfg.show_position   = default_config.show_position;
                     cfg.hide_on_menu    = default_config.hide_on_menu;
@@ -1801,7 +1814,7 @@ local function render_config()
                     vt.cfg_bg_color[4]        = cfg.bg_color_a;
                     settings.save();
                 end
-                ui_side('every option on this tab');
+                ui_tip(UI.row_help);
                 imgui.EndTable();
             end
             ui_section_end();
@@ -1824,7 +1837,7 @@ local function render_config()
             ui_section_begin('limbus_window', 'Window', pw);
             if ui_rows_begin('##limbus_rows_window') then
                 disable_row('limbus_disabled', 'Turns Limbus off completely: no window, no timers, no roll capture and no trade auto-pay. Zone bookkeeping still runs so it comes back cleanly.');
-                show_row('##limbus_show', cfg.show_limbus, CFGW.on_show_limbus, '/limbus', 'The Limbus timer window. Also /limbus.');
+                show_row('##limbus_show', cfg.show_limbus, CFGW.on_show_limbus, 'The Limbus timer window. Also /limbus.');
                 lock_row('##limbus_lock', vt.cfg_limbus_lock_ui, 'limbus_lock_ui');
                 hide_menu_row('##limbus_hidemenu', vt.cfg_limbus_hide_on_menu, 'limbus_hide_on_menu');
                 ui_row('Show Only In Zone', 'Only shows the window while you are inside Limbus.');
@@ -1857,7 +1870,7 @@ local function render_config()
                 ui_row('Text Size', 'Size of the text in the window. Saved when you let go of the slider.');
                 ui_slider('float', '##limbus_font', vt.cfg_limbus_font_scale, 0.5, 2.0, '%.2fx', default_config.limbus_font_scale,
                     'limbus_font_scale');
-                bg_rows('limbus', { 'wt', 'fish' });
+                bg_rows('limbus');
                 imgui.EndTable();
             end
             ui_section_end();
@@ -1897,7 +1910,7 @@ local function render_config()
                     vt.cfg_limbus_bg_color[4]   = cfg.limbus_bg_color_a;
                     settings.save();
                 end
-                ui_side('window options on this tab');
+                ui_tip(UI.row_help);
                 imgui.EndTable();
             end
             ui_section_end();
@@ -1938,15 +1951,15 @@ local function render_config()
           end -- ui_tab_bar_begin('##limbus_cfg_tabs')
 
         -- =========================================================
-        --  TAB 3 : NOTORIOUS MONSTERS
+        --  TAB 3 : SKY TRACKER
         -- =========================================================
         elseif vt.cfg_tab == 3 then
             local pw = pane_begin('##nm_cfg_scroll');
 
             ui_section_begin('nm_window', 'Window', pw);
             if ui_rows_begin('##nm_rows_window') then
-                disable_row('nm_disabled', 'Turns Notorious Monsters off completely: no window, no kill tracking and no uploads. Zone bookkeeping still runs so it comes back cleanly.');
-                show_row('##nm_show', cfg.show_nm, CFGW.on_show_nm, '/nm', 'The Notorious Monsters window. Also /nm.');
+                disable_row('nm_disabled', 'Turns Sky Tracker off completely: no window, no kill tracking and no uploads. Zone bookkeeping still runs so it comes back cleanly.');
+                show_row('##nm_show', cfg.show_nm, CFGW.on_show_nm, 'The Sky Tracker window. Also /sky.');
                 lock_row('##nm_lock', vt.cfg_nm_lock_ui, 'nm_lock_ui');
                 hide_menu_row('##nm_hidemenu', vt.cfg_nm_hide_on_menu, 'nm_hide_on_menu');
                 imgui.EndTable();
@@ -1958,7 +1971,7 @@ local function render_config()
                 ui_row('Text Size', 'Size of the text in the window. Saved when you let go of the slider.');
                 ui_slider('float', '##nm_font', vt.cfg_nm_font_scale, 0.5, 2.0, '%.2fx', default_config.nm_font_scale,
                     'nm_font_scale');
-                bg_rows('nm', { 'wt', 'fish', 'limbus', 'sched', 'dynasea', 'renkei' });
+                bg_rows('nm');
                 imgui.EndTable();
             end
             ui_section_end();
@@ -1988,14 +2001,14 @@ local function render_config()
 
                 ui_row('', nil);
                 if ui_button('Test Connection##nm_remote_test') then
-                    if NotoriousMonsters and NotoriousMonsters.fetch_remote_tods then
-                        NotoriousMonsters.fetch_remote_tods();
+                    if SkyTracker and SkyTracker.fetch_remote_tods then
+                        SkyTracker.fetch_remote_tods();
                     end
                 end
                 ui_tip('Fetches the current ToDs from the server and reports the result here.');
-                if NotoriousMonsters and NotoriousMonsters.sync_status
-                   and (NotoriousMonsters.sync_status.last_sync_msg or '') ~= '' then
-                    ui_side(NotoriousMonsters.sync_status.last_sync_msg);
+                if SkyTracker and SkyTracker.sync_status
+                   and (SkyTracker.sync_status.last_sync_msg or '') ~= '' then
+                    ui_side(SkyTracker.sync_status.last_sync_msg);
                 end
                 imgui.EndTable();
             end
@@ -2005,7 +2018,7 @@ local function render_config()
             if ui_rows_begin('##nm_rows_manual') then
                 if not vt.nm_manual_names then
                     vt.nm_manual_names = {};
-                    for _, rec in ipairs(NotoriousMonsters and NotoriousMonsters.DB and NotoriousMonsters.DB.LIST or {}) do
+                    for _, rec in ipairs(SkyTracker and SkyTracker.DB and SkyTracker.DB.LIST or {}) do
                         vt.nm_manual_names[#vt.nm_manual_names + 1] = rec.name;
                     end
                 end
@@ -2087,9 +2100,9 @@ local function render_config()
 
             ui_section_begin('nm_defaults', 'Defaults', pw);
             if ui_rows_begin('##nm_rows_defaults') then
-                ui_row('All Settings', 'Puts the Notorious Monsters options back to their defaults.');
+                ui_row('All Settings', 'Puts the Sky Tracker options back to their defaults.');
                 if ui_button('Reset##nm_reset_all') then
-                    NotoriousMonsters.reset_settings(default_config);
+                    SkyTracker.reset_settings(default_config);
                     vt.cfg_nm_font_scale[1]    = cfg.nm_font_scale;
                     vt.cfg_nm_lock_ui[1]       = cfg.nm_lock_ui;
                     vt.cfg_nm_hide_on_menu[1]  = cfg.nm_hide_on_menu;
@@ -2099,7 +2112,7 @@ local function render_config()
                     vt.cfg_nm_bg_color[4]      = cfg.nm_bg_color_a;
                     vt.cfg_show_nm[1]          = cfg.show_nm;
                 end
-                ui_side('every option on this tab');
+                ui_tip(UI.row_help);
                 imgui.EndTable();
             end
             ui_section_end();
@@ -2115,7 +2128,7 @@ local function render_config()
             ui_section_begin('fish_window', 'Window', pw);
             if ui_rows_begin('##fish_rows_window') then
                 disable_row('fishing_disabled', 'Turns Fishing off completely: no window, no fishing bar and no skill tracking. Zone bookkeeping still runs so it comes back cleanly.');
-                show_row('##fish_show', cfg.show_fishing, CFGW.on_show_fishing, '/fsh', 'The Fishing info window. Also /fsh.');
+                show_row('##fish_show', cfg.show_fishing, CFGW.on_show_fishing, 'The Fishing info window. Also /fsh.');
                 lock_row('##fish_lock', vt.cfg_fish_lock_ui, 'fish_lock_ui');
                 hide_menu_row('##fish_hidemenu', vt.cfg_fish_hide_on_menu, 'fish_hide_on_menu');
 
@@ -2180,7 +2193,7 @@ local function render_config()
                 ui_row('Text Size', 'Size of the text in the window. Saved when you let go of the slider.');
                 ui_slider('float', '##fish_font', vt.cfg_fish_font_scale, 0.5, 2.0, '%.2fx', default_config.fish_font_scale,
                     'fish_font_scale');
-                bg_rows('fish', { 'wt', 'limbus', 'sched' });
+                bg_rows('fish');
                 imgui.EndTable();
             end
             ui_section_end();
@@ -2412,7 +2425,7 @@ local function render_config()
                     vt.cfg_fish_bg_color[4]   = cfg.fish_bg_color_a;
                     settings.save();
                 end
-                ui_side('your skill level is kept');
+                ui_tip(UI.row_help);
                 imgui.EndTable();
             end
             ui_section_end();
@@ -2428,7 +2441,7 @@ local function render_config()
             ui_section_begin('sched_window', 'Window', pw);
             if ui_rows_begin('##sched_rows_window') then
                 disable_row('schedules_disabled', 'Turns Schedules off completely. Zone bookkeeping still runs so it comes back cleanly.');
-                show_row('##sched_show', cfg.show_schedules, CFGW.on_show_schedules, '/schedules or /sch', 'The Schedules window. Also /schedules or /sch.');
+                show_row('##sched_show', cfg.show_schedules, CFGW.on_show_schedules, 'The Schedules window. Also /schedules or /sch.');
                 lock_row('##sched_lock', vt.cfg_sched_lock_ui, 'sched_lock_ui');
                 hide_menu_row('##sched_hidemenu', vt.cfg_sched_hide_on_menu, 'sched_hide_on_menu');
                 imgui.EndTable();
@@ -2458,7 +2471,7 @@ local function render_config()
                 ui_row('Text Size', 'Size of the text in the window. Saved when you let go of the slider.');
                 ui_slider('float', '##sched_font', vt.cfg_sched_font_scale, 0.5, 2.0, '%.2fx', 1.0,
                     'sched_font_scale');
-                bg_rows('sched', { 'wt', 'fish', 'limbus' }, { 0.06, 0.07, 0.10, 0.90 });
+                bg_rows('sched', { 0.06, 0.07, 0.10, 0.90 });
                 imgui.EndTable();
             end
             ui_section_end();
@@ -2482,7 +2495,7 @@ local function render_config()
                     vt.cfg_sched_bg_color[4]      = 0.90;
                     settings.save();
                 end
-                ui_side('every option on this tab');
+                ui_tip(UI.row_help);
                 imgui.EndTable();
             end
             ui_section_end();
@@ -2500,7 +2513,7 @@ local function render_config()
             ui_section_begin('dynasea_window', 'Window', pw);
             if ui_rows_begin('##dynasea_rows_window') then
                 disable_row('dynasea_disabled', 'Turns DynaSea off completely: no window and no /sea result parsing. Zone bookkeeping still runs so it comes back cleanly.');
-                window_button_row('##dynasea_showwin', cfg.dynasea_open, CFGW.on_show_dynasea, '/dynasea or /ds', 'Shows DynaSea in its own window, separate from this one. Untick to close it. Also /dynasea or /ds.');
+                window_button_row('##dynasea_showwin', cfg.dynasea_open, CFGW.on_show_dynasea, 'Shows DynaSea in its own window, separate from this one. Untick to close it. Also /dynasea or /ds.');
                 lock_row('##dynasea_lock', vt.cfg_dynasea_lock_ui, 'dynasea_lock_ui');
                 hide_menu_row('##dynasea_hidemenu', vt.cfg_dynasea_hide_on_menu, 'dynasea_hide_on_menu');
                 imgui.EndTable();
@@ -2509,7 +2522,7 @@ local function render_config()
 
             ui_section_begin('dynasea_look', 'Look', pw);
             if ui_rows_begin('##dynasea_rows_look') then
-                bg_rows('dynasea', { 'wt', 'fish', 'limbus', 'sched', 'nm', 'renkei' });
+                bg_rows('dynasea');
                 imgui.EndTable();
             end
             ui_section_end();
@@ -2527,7 +2540,7 @@ local function render_config()
                     vt.cfg_dynasea_bg_color[3]      = cfg.dynasea_bg_color_b;
                     vt.cfg_dynasea_bg_color[4]      = cfg.dynasea_bg_color_a;
                 end
-                ui_side('every option on this tab');
+                ui_tip(UI.row_help);
                 imgui.EndTable();
             end
             ui_section_end();
@@ -2558,7 +2571,7 @@ local function render_config()
             ui_section_begin('renkei_window', 'Window', pw);
             if ui_rows_begin('##renkei_rows_window') then
                 disable_row('renkei_disabled', 'Turns Renkei off completely: no window and no weapon skill detection. Zone bookkeeping still runs so it comes back cleanly.');
-                window_button_row('##renkei_showwin', cfg.renkei_open, CFGW.on_show_renkei, '/renkei or /ren', 'Shows Renkei in its own window, separate from this one. Untick to close it. Also /renkei or /ren.');
+                window_button_row('##renkei_showwin', cfg.renkei_open, CFGW.on_show_renkei, 'Shows Renkei in its own window, separate from this one. Untick to close it. Also /renkei or /ren.');
                 lock_row('##renkei_lock', vt.cfg_renkei_lock_ui, 'renkei_lock_ui');
                 hide_menu_row('##renkei_hidemenu', vt.cfg_renkei_hide_on_menu, 'renkei_hide_on_menu');
                 imgui.EndTable();
@@ -2567,7 +2580,7 @@ local function render_config()
 
             ui_section_begin('renkei_look', 'Look', pw);
             if ui_rows_begin('##renkei_rows_look') then
-                bg_rows('renkei', { 'wt', 'fish', 'limbus', 'sched', 'nm', 'dynasea' });
+                bg_rows('renkei');
                 imgui.EndTable();
             end
             ui_section_end();
@@ -2585,7 +2598,7 @@ local function render_config()
                     vt.cfg_renkei_bg_color[3]      = cfg.renkei_bg_color_b;
                     vt.cfg_renkei_bg_color[4]      = cfg.renkei_bg_color_a;
                 end
-                ui_side('every option on this tab');
+                ui_tip(UI.row_help);
                 imgui.EndTable();
             end
             ui_section_end();
@@ -2617,8 +2630,7 @@ local function render_config()
 
                 ui_row('AutoLockStyle', 'Change job (main or support) at any Moogle. Once the Moogle and every menu have closed, the job\'s set is sent: /lockstyleset after the settle delay, then /sl blink. If the server doesn\'t confirm it, it is sent again (up to 3 times). Also /als on or off; /als log prints each step.');
                 local en = CFGW.buf('als_en', cfg.als_enabled);
-                ui_check('##als_enabled', en, 'als_enabled');
-                ui_side('/als');
+                ui_check('##als_enabled', en, 'als_enabled', UI.row_help);
 
                 ui_row('Status Window', 'A small window showing what AutoLockStyle is doing.');
                 local ss = CFGW.buf('als_ss', cfg.als_show_status);
@@ -2687,7 +2699,7 @@ local function render_config()
                 if ui_button('Reset##als_reset_all') then
                     AutoLockStyle.reset_settings(default_config);
                 end
-                ui_side('every option on this tab');
+                ui_tip(UI.row_help);
                 imgui.EndTable();
             end
             ui_section_end();
@@ -2805,7 +2817,7 @@ local function sync_config_vars()
     vt.cfg_renkei_bg_color[3]     = cfg.renkei_bg_color_b;
     vt.cfg_renkei_bg_color[4]     = cfg.renkei_bg_color_a;
 
-    -- NotoriousMonsters sub-module
+    -- SkyTracker sub-module
     vt.cfg_show_nm[1]         = cfg.show_nm;
     vt.cfg_nm_font_scale[1]   = cfg.nm_font_scale;
     vt.cfg_nm_lock_ui[1]      = cfg.nm_lock_ui;
@@ -2833,7 +2845,7 @@ ashita.events.register('load', 'load_cb', function()
     };
     WorldTime.init(host);
     Limbus.init(host);
-    NotoriousMonsters.init(host);
+    SkyTracker.init(host);
     Fishing.init(host);
     Schedules.init(host);
     DynaSea.init(host);
@@ -2973,7 +2985,7 @@ ashita.events.register('packet_in', 'packet_in_cb', function(e)
     -- and Renkei watches packet 0x28 for WS detection).
     if wants_packet('worldtime_disabled', e)     then timed('event', 'WorldTime in', WorldTime.packet_in, e); end
     if wants_packet('limbus_disabled', e)        then timed('event', 'Limbus in', Limbus.packet_in, e); end
-    if wants_packet('nm_disabled', e)            then timed('event', 'NotoriousMonsters in', NotoriousMonsters.packet_in, e); end
+    if wants_packet('nm_disabled', e)            then timed('event', 'SkyTracker in', SkyTracker.packet_in, e); end
     if wants_packet('fishing_disabled', e)       then timed('event', 'Fishing in', Fishing.packet_in, e); end
     if wants_packet('schedules_disabled', e)     then timed('event', 'Schedules in', Schedules.packet_in, e); end
     if wants_packet('dynasea_disabled', e)       then timed('event', 'DynaSea in', DynaSea.packet_in, e); end
@@ -2989,7 +3001,7 @@ ashita.events.register('packet_in', 'packet_in_cb', function(e)
         local host = { cfg = cfg, vt = vt, settings = settings, helpers = helpers, default_config = default_config };
         WorldTime.init(host);
         Limbus.init(host);
-        NotoriousMonsters.init(host);
+        SkyTracker.init(host);
         Fishing.init(host);
         Schedules.init(host);
         DynaSea.init(host);
@@ -3020,7 +3032,7 @@ end);
 ashita.events.register('unload', 'unload_cb', function()
     pcall(WorldTime.unload);
     pcall(Limbus.unload);
-    pcall(NotoriousMonsters.unload);
+    pcall(SkyTracker.unload);
     pcall(Fishing.unload);
     pcall(Schedules.unload);
     pcall(DynaSea.unload);
@@ -3033,9 +3045,37 @@ ashita.events.register('unload', 'unload_cb', function()
 end);
 
 
+-- Slash command -> the module's Disable Module flag and tab name. While the
+-- module is off its commands only print a warning (see command_cb).
+CFGW.cmd_module = {
+    ['/world']         = { 'worldtime_disabled',     'World Time' },
+    ['/limbus']        = { 'limbus_disabled',        'Limbus' },
+    ['/sky']           = { 'nm_disabled',            'Sky Tracker' },
+    ['/fsh']           = { 'fishing_disabled',       'Fishing' },
+    ['/schedules']     = { 'schedules_disabled',     'Schedules' },
+    ['/sch']           = { 'schedules_disabled',     'Schedules' },
+    ['/dynasea']       = { 'dynasea_disabled',       'DynaSea' },
+    ['/ds']            = { 'dynasea_disabled',       'DynaSea' },
+    ['/renkei']        = { 'renkei_disabled',        'Renkei' },
+    ['/ren']           = { 'renkei_disabled',        'Renkei' },
+    ['/als']           = { 'autolockstyle_disabled', 'AutoLockStyle' },
+    ['/autolockstyle'] = { 'autolockstyle_disabled', 'AutoLockStyle' },
+};
+
 ashita.events.register('command', 'command_cb', function(e)
+    local a = e.command:args();
+    local mod = a[1] and CFGW.cmd_module[a[1]:lower()];
+    if mod and cfg[mod[1]] then
+        print(string.format('[Codex] %s is off. To turn it on, open /codex and untick Disable Module on the %s tab.', mod[2], mod[2]));
+        -- Bare /als only opens its config tab, which is where to turn it on.
+        if #a > 1 or mod[1] ~= 'autolockstyle_disabled' then
+            e.blocked = true;
+            return;
+        end
+    end
+
     -- Forward to sub-modules first; they'll set e.blocked and return true if handled.
-    if pcall(function() return NotoriousMonsters.command(e) end) and e.blocked then return; end
+    if pcall(function() return SkyTracker.command(e) end) and e.blocked then return; end
     if pcall(function() return DynaSea.command(e) end) and e.blocked then return; end
     if pcall(function() return Renkei.command(e)  end) and e.blocked then return; end
     if pcall(function() return AutoLockStyle.command(e) end) and e.blocked then return; end
@@ -3053,7 +3093,7 @@ ashita.events.register('command', 'command_cb', function(e)
     -- /fsh [hookdebug]   -- toggle Fishing window / hook diagnostics
     -- /schedules | /sch  -- toggle Schedules window
     -- ============================================================
-    -- /nm, /dynasea, /renkei and /als are handled by their
+    -- /sky, /dynasea, /renkei and /als are handled by their
     -- own modules' command() functions above.
     local function open_config_at_tab(tab_index)
         vt.config_open[1] = true;
@@ -3157,7 +3197,7 @@ ashita.events.register('text_in', 'submodule_text_in_cb', function(e)
     -- client desyncs or other regressions.
     if not cfg.worldtime_disabled then timed('event', 'WorldTime chat', WorldTime.text_in, e); end
     if not cfg.limbus_disabled    then timed('event', 'Limbus chat', Limbus.text_in, e); end
-    if not cfg.nm_disabled        then timed('event', 'NotoriousMonsters chat', NotoriousMonsters.text_in, e); end
+    if not cfg.nm_disabled        then timed('event', 'SkyTracker chat', SkyTracker.text_in, e); end
     if not cfg.fishing_disabled   then timed('event', 'Fishing chat', Fishing.text_in, e); end
     if not cfg.schedules_disabled then timed('event', 'Schedules chat', Schedules.text_in, e); end
     if not cfg.dynasea_disabled   then timed('event', 'DynaSea chat', DynaSea.text_in, e); end
@@ -3214,7 +3254,7 @@ ashita.events.register('d3d_present', 'present_cb', function()
     if not cfg.limbus_disabled    then timed('render', 'Limbus', Limbus.render);       end
     if not cfg.limbus_disabled    then timed('render', 'Limbus checklist', Limbus.render_mini_checklist); end
     if not cfg.limbus_disabled    then timed('render', 'Vortex banner', Limbus.render_vortex_popup); end
-    if not cfg.nm_disabled        then timed('render', 'NotoriousMonsters', NotoriousMonsters.render);end
+    if not cfg.nm_disabled        then timed('render', 'SkyTracker', SkyTracker.render);end
     if not cfg.schedules_disabled then timed('render', 'Schedules', Schedules.render);    end
     if not cfg.dynasea_disabled   then timed('render', 'DynaSea', DynaSea.render);      end
     if not cfg.renkei_disabled    then timed('render', 'Renkei', report_pcall, 'Renkei', Renkei.render); end

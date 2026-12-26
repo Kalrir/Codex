@@ -1,8 +1,8 @@
 --[[
-* NotoriousMonsters - Timed-spawn NM tracker for HorizonXI.
+* SkyTracker - Timed-spawn NM tracker for HorizonXI.
 *
 * Listens for "<player> defeats <NM>." chat lines and, on match against
-* the NM database (data/notorious_monsters.lua), records Time of Death.
+* the NM database (data/sky_nms.lua), records Time of Death.
 * Renders a window listing each NM's current status:
 *
 *   --       no ToD recorded yet (dim grey)
@@ -18,7 +18,7 @@
 * server-side spawn timers are server-wide). Window/lock/scale config
 * mirrors DynaSea's tab.
 *
-* Slash command: /nm
+* Slash command: /sky
 --]]
 
 local imgui = require 'imgui'
@@ -44,7 +44,7 @@ local _K = {
     { 1.00, 0.55, 0.45, 1.0 },  -- 16
 }
 local ffi   = require 'ffi'
-local DB    = require('data/notorious_monsters')
+local DB    = require('data/sky_nms')
 
 ------------------------------------------------------------
 -- WINDOWS KERNEL32 FFI BINDINGS
@@ -1760,7 +1760,7 @@ function M.render()
         cfg.nm_lock_ui and ImGuiWindowFlags_NoMove or 0
     )
 
-    local begin_ok = imgui.Begin('Notorious Monsters###NotoriousMonsters_codex', vt.nm_open, flags)
+    local begin_ok = imgui.Begin('Sky Tracker###NotoriousMonsters_codex', vt.nm_open, flags)
 
     -- ImGui's native X close button writes vt.nm_open[1] = false when clicked.
     -- Sync that back to cfg.show_nm so the choice persists across zones/reloads.
@@ -1926,7 +1926,7 @@ function M.render()
         end
         end)  -- close inner pcall function
         if not ok_inner then
-            print('[Codex/NM] inner render error: ' .. tostring(inner_err))
+            print('[Codex/Sky Tracker] inner render error: ' .. tostring(inner_err))
         end
     end
 
@@ -1936,12 +1936,12 @@ function M.render()
 end
 
 ------------------------------------------------------------
--- M.command -- /nm
+-- M.command -- /sky
 ------------------------------------------------------------
 function M.command(e)
     local args = e.command:lower():args()
     if #args == 0 then return false end
-    if args[1] ~= '/nm' then return false end
+    if args[1] ~= '/sky' then return false end
     e.blocked = true
     cfg.show_nm = not cfg.show_nm
     if vt.nm_open then vt.nm_open[1] = cfg.show_nm end
@@ -1952,7 +1952,7 @@ end
 
 ------------------------------------------------------------
 -- M.reset_settings -- restore window-config defaults from defaults
--- (called by Codex's Notorious Monsters config tab Reset button)
+-- (called by Codex's Sky Tracker config tab Reset button)
 -- Note: we do NOT clear cfg.nm_tods on reset; that's intentional --
 -- ToDs are content data, not display state.
 ------------------------------------------------------------
